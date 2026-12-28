@@ -1,0 +1,21 @@
+[package]
+name = "taut"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+authors = ["Yev Spektor"]
+repository = "https://github.com/yev-yev-yev/taut-audio"
+description = "High-quality, fast audio time-stretching and warping"
+
+[lints.clippy]
+too_many_arguments = "allow"
+chunks_exact_to_as_chunks = "allow"
+needless_range_loop = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

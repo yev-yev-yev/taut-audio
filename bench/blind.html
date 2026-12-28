@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Blind stretch test</title>
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d5da, #3b3b42); --soft: light-dark(#f4f4f6, #212126); --accent: light-dark(#2456d6, #86a8ff); }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 20px; background: light-dark(#fff, #17171a); color: light-dark(#1a1a1e, #ececf0); }
+h1 { font-size: 22px; margin: 0; }
+p { margin: 6px 0 20px; color: light-dark(#5a5a63, #a5a5b0); }
+button { font: inherit; padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); color: inherit; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+button:disabled { opacity: .4; cursor: default; }
+.row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.row .play { min-width: 130px; }
+.row .space { flex: 1; }
+input[type=range] { width: 100%; accent-color: var(--accent); margin: 16px 0; }
+.bar { display: flex; justify-content: space-between; margin-top: 20px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin: 16px 0; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); }
+td:not(:first-child), th:not(:first-child) { text-align: right; }
+</style>
+<main id="app"></main>
+<script>
+const trials = /*TRIALS*/[];
+const app = document.getElementById("app");
+const store = "blind-" + trials.map(t => t.choices[0].file).join("");
+let votes = trials.map(() => ({ best: null, worst: null }));
+try { votes = JSON.parse(localStorage.getItem(store)) ?? votes; } catch {}
+let at = Math.max(0, votes.findIndex(v => v.best === null)), players = [], live = 0;
+
+const el = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+};
+const stop = () => players.forEach(p => p.pause());
+
+function listen(i) {
+  const from = players[live], where = from.duration ? from.currentTime / from.duration : 0;
+  const again = i === live && !from.paused;
+  stop();
+  live = i;
+  if (!again) {
+    const p = players[i], go = () => { p.currentTime = where >= 0.995 ? 0 : where * p.duration; p.play(); };
+    p.readyState ? go() : p.addEventListener("loadedmetadata", go, { once: true });
+  }
+  paint();
+}
+
+function paint() {
+  document.querySelectorAll(".play").forEach((b, i) => {
+    const on = i === live && !players[i].paused;
+    b.setAttribute("aria-pressed", on);
+    b.textContent = (on ? "Pause " : "Play ") + b.dataset.name;
+  });
+  for (const kind of ["best", "worst"]) {
+    document.querySelectorAll("." + kind).forEach((b, i) => b.setAttribute("aria-pressed", votes[at][kind] === i));
+  }
+  const next = document.getElementById("next");
+  if (next) next.textContent = votes[at].best === null ? "Skip" : at + 1 < trials.length ? "Next" : "Results";
+  try { localStorage.setItem(store, JSON.stringify(votes)); } catch {}
+}
+
+function round() {
+  stop();
+  const t = trials[at];
+  players = [t.original, ...t.choices.map(c => c.file)].map(f => Object.assign(new Audio(f), { preload: "auto" }));
+  live = 0;
+  const seek = el("input", { type: "range", min: 0, max: 1, step: 0.001, value: 0, ariaLabel: "Position" });
+  seek.oninput = () => { const p = players[live]; if (p.duration) p.currentTime = seek.value * p.duration; };
+  players.forEach((p, i) => {
+    p.ontimeupdate = () => { if (i === live && p.duration) seek.value = p.currentTime / p.duration; };
+    p.onended = paint;
+  });
+  const row = (name, i) => {
+    const play = el("button", { className: "play", onclick: () => listen(i) });
+    play.dataset.name = name;
+    const r = el("div", { className: "row" }, play, el("span", { className: "space" }));
+    if (i > 0) {
+      for (const kind of ["best", "worst"]) {
+        r.append(el("button", { className: kind, textContent: kind === "best" ? "Best" : "Worst", onclick: () => {
+          const v = votes[at], other = kind === "best" ? "worst" : "best";
+          v[kind] = v[kind] === i - 1 ? null : i - 1;
+          if (v[other] === v[kind]) v[other] = null;
+          paint();
+        } }));
+      }
+    }
+    return r;
+  };
+  app.replaceChildren(
+    el("h1", { textContent: `Round ${at + 1} of ${trials.length}` }),
+    el("p", { textContent: `${t.ratio > 1 ? "Slowed down" : "Sped up"} to ${t.ratio}x length. Switching keeps your place. Pick the best, or skip if you can't tell.` }),
+    row("original", 0), ...t.choices.map((c, i) => row("ABCDEFGH"[i], i + 1)), seek,
+    el("div", { className: "bar" },
+      el("button", { textContent: "Back", disabled: at === 0, onclick: () => { at--; round(); } }),
+      el("button", { textContent: "Show results now", onclick: results }),
+      el("button", { id: "next", onclick: () => { at + 1 < trials.length ? (at++, round()) : results(); } })));
+  paint();
+}
+
+function results() {
+  stop();
+  const tally = {}, lines = [];
+  trials.forEach((t, i) => {
+    const v = votes[i];
+    if (v.best === null) return;
+    t.choices.forEach((c, j) => {
+      const s = tally[c.engine] ??= { heard: 0, best: 0, worst: 0 };
+      s.heard++;
+      s.best += v.best === j;
+      s.worst += v.worst === j;
+    });
+    lines.push(`${t.clip} ${t.ratio}x: best ${t.choices[v.best].engine}${v.worst === null ? "" : ", worst " + t.choices[v.worst].engine}`);
+  });
+  const table = el("table", {}, el("tr", {}, ...["Engine", "Heard", "Best", "Worst"].map(h => el("th", { textContent: h }))));
+  Object.entries(tally).sort((a, b) => b[1].best / b[1].heard - a[1].best / a[1].heard)
+    .forEach(([e, s]) => table.append(el("tr", {}, ...[e, s.heard, s.best, s.worst].map(v => el("td", { textContent: v })))));
+  const text = Object.entries(tally).map(([e, s]) => `${e}: best ${s.best}/${s.heard}, worst ${s.worst}`).concat(lines).join("\n");
+  const area = el("textarea", { value: text, readOnly: true, rows: 10, style: "width:100%;font:13px ui-monospace,monospace" });
+  app.replaceChildren(el("h1", { textContent: "Results" }),
+    el("p", { textContent: lines.length ? `${lines.length} of ${trials.length} rounds voted.` : "No votes yet." }), table, area,
+    el("div", { className: "bar" }, el("button", { textContent: "Back to the test", onclick: round }),
+      el("button", { textContent: "Copy results", onclick: e => { area.select(); document.execCommand("copy"); e.target.textContent = "Copied"; } })));
+}
+round();
+</script>
+</html>

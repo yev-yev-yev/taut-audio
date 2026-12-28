@@ -1,0 +1,61 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      NAME: taut-${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add ${{ matrix.target }}
+      - run: test "v$(cargo pkgid | sed 's/.*[#@]//')" = "$GITHUB_REF_NAME"
+      - run: cargo test --release
+      - run: cargo build --release --bin taut --target ${{ matrix.target }}
+      - run: mkdir "$NAME" && cp README.md LICENSE skills/taut/SKILL.md target/${{ matrix.target }}/release/taut* "$NAME" && rm -f "$NAME"/*.d "$NAME"/*.pdb
+      - if: runner.os != 'Windows'
+        run: tar -czf "$NAME.tar.gz" "$NAME"
+      - if: runner.os == 'Windows'
+        run: 7z a "$NAME.zip" "$NAME"
+      - if: runner.os == 'Linux'
+        run: |
+          command -v rpmbuild || (sudo apt-get update && sudo apt-get install -y rpm)
+          bash .github/linux.sh "${GITHUB_REF_NAME#v}" target/${{ matrix.target }}/release/taut
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            *.tar.gz
+            *.zip
+            *.deb
+            *.rpm
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: sha256sum taut-* > SHA256SUMS
+      - uses: actions/checkout@v7
+        with:
+          path: repo
+      - run: python3 repo/.github/package.py "$GITHUB_REF_NAME" SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" taut-* SHA256SUMS taut.json taut.rb --title "taut $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

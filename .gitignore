@@ -1,0 +1,24 @@
+/target
+
+# Private audio, and everything made from it
+/test-audio
+/listen
+/bench/renders
+*.wav
+*.mp3
+*.flac
+*.aif
+*.aiff
+*.m4a
+*.aac
+*.caf
+*.ogg
+*.mp4
+*.mov
+*.als
+*.asd
+
+.env*
+.claude
+.DS_Store
+__pycache__
